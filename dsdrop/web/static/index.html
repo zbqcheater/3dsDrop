@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="session-token" content="__SESSION_TOKEN__">
+  <title>3dsDrop · 3DS 文件管理器</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="container wide">
+    <header class="topbar">
+      <div>
+        <h1>3dsDrop</h1>
+        <p class="subtitle">3DS 文件管理器 <span class="version">v__APP_VERSION__</span> · 本机运行，支持 3DS ftpd 双栏直传与 FBI 远程安装</p>
+      </div>
+      <div id="stateBadge" class="badge badge-idle">空闲</div>
+    </header>
+
+    <section class="card">
+      <div class="mode-grid">
+        <label class="mode-card active" id="modeFtpCard">
+          <input type="radio" name="mode" value="ftp" checked>
+          <div class="mode-title">FTP 文件管理器（ftpd）</div>
+          <div class="mode-desc">像 FileZilla 一样浏览电脑和 3DS SD 卡目录，勾选文件直接上传/下载，无需手填远程路径。</div>
+        </label>
+        <label class="mode-card" id="modeFbiCard">
+          <input type="radio" name="mode" value="fbi">
+          <div class="mode-title">FBI 远程安装</div>
+          <div class="mode-desc">通过 FBI Remote Install（端口 5000）直接推送安装 CIA / 3DSX，适合快速安装游戏。</div>
+        </label>
+      </div>
+    </section>
+
+    <!-- ================= FTP 双栏文件管理器 ================= -->
+    <div id="ftpPanel">
+      <section class="card">
+        <div class="conn-bar">
+          <label>3DS IP
+            <input type="text" id="ftpHost" placeholder="192.168.1.100" autocomplete="off">
+          </label>
+          <label class="w-port">端口
+            <input type="number" id="ftpPort" value="21" min="1" max="65535">
+          </label>
+          <label>用户名
+            <input type="text" id="ftpUsername" value="anonymous" autocomplete="off">
+          </label>
+          <label>密码（匿名留空）
+            <input type="password" id="ftpPassword" placeholder="留空">
+          </label>
+          <div class="conn-actions">
+            <button type="button" id="ftpConnectBtn" class="btn btn-primary">连接</button>
+            <button type="button" id="ftpDisconnectBtn" class="btn" disabled>断开</button>
+          </div>
+          <span id="ftpStatusText" class="conn-status">未连接（请先在 3DS 上启动 ftpd）</span>
+        </div>
+      </section>
+
+      <div class="panes-grid">
+        <!-- 本机 -->
+        <section class="card pane">
+          <div class="pane-head">
+            <h2>💻 本机电脑</h2>
+            <div class="row">
+              <button type="button" id="localDrivesBtn" class="btn btn-sm" title="查看所有盘符">盘符</button>
+              <button type="button" id="localUpBtn" class="btn btn-sm" title="上一级目录">↑ 上级</button>
+              <button type="button" id="localRefreshBtn" class="btn btn-sm" title="刷新">刷新</button>
+            </div>
+          </div>
+          <div class="path-bar">
+            <input type="text" id="localPath" placeholder="本机路径，回车跳转">
+          </div>
+          <div class="table-wrap">
+            <table class="file-table">
+              <thead>
+                <tr>
+                  <th class="col-check"><input type="checkbox" id="localCheckAll" title="全选文件"></th>
+                  <th>名称</th>
+                  <th class="col-size">大小</th>
+                  <th class="col-time">修改时间</th>
+                </tr>
+              </thead>
+              <tbody id="localTbody">
+                <tr><td colspan="4" class="empty-cell">正在读取…</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="pane-foot" id="localSummary">已选 0 个文件</div>
+        </section>
+
+        <!-- 3DS 远程 -->
+        <section class="card pane">
+          <div class="pane-head">
+            <h2>🎮 3DS 远程目录</h2>
+            <div class="row">
+              <button type="button" id="remoteUpBtn" class="btn btn-sm" disabled>↑ 上级</button>
+              <button type="button" id="remoteRefreshBtn" class="btn btn-sm" disabled>刷新</button>
+              <button type="button" id="remoteMkdirBtn" class="btn btn-sm" disabled>＋ 新建文件夹</button>
+              <button type="button" id="remoteDeleteBtn" class="btn btn-sm btn-danger" disabled>删除选中</button>
+            </div>
+          </div>
+          <div class="breadcrumb" id="remoteBreadcrumb"><span class="muted">连接 3DS 后显示 SD 卡目录</span></div>
+          <div class="table-wrap">
+            <table class="file-table">
+              <thead>
+                <tr>
+                  <th class="col-check"><input type="checkbox" id="remoteCheckAll" title="全选文件"></th>
+                  <th>名称</th>
+                  <th class="col-size">大小</th>
+                  <th class="col-time">修改时间</th>
+                  <th class="col-perm">权限</th>
+                </tr>
+              </thead>
+              <tbody id="remoteTbody">
+                <tr><td colspan="5" class="empty-cell">未连接</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="pane-foot" id="remoteSummary">共 0 项</div>
+        </section>
+      </div>
+
+      <div class="transfer-bar">
+        <button type="button" id="uploadBtn" class="btn btn-primary" disabled>上传选中文件到当前目录 →</button>
+        <button type="button" id="downloadBtn" class="btn" disabled>← 下载选中文件到本机当前目录</button>
+      </div>
+    </div>
+
+    <!-- ================= FBI 远程安装 ================= -->
+    <div id="fbiPanel" class="hidden">
+      <section class="card">
+        <h2>1. 选择本机文件</h2>
+        <div id="dropZone" class="drop-zone">
+          <div class="drop-icon">📂</div>
+          <div>把文件拖到这里（仅使用本地路径，<strong>不会上传或复制文件</strong>）</div>
+          <div class="hint">若浏览器拦截了路径读取，请用下方「本机浏览」「粘贴路径」，或直接把文件拖到 start.bat / 3dsDrop.exe 上打开</div>
+        </div>
+        <div class="row file-row">
+          <input type="text" id="filePath" class="grow" placeholder="输入或粘贴本机文件路径，例如 D:\Games\example.cia">
+          <button type="button" id="pickFileBtn" class="btn">本机浏览…</button>
+          <button type="button" id="pasteFileBtn" class="btn">粘贴路径</button>
+          <button type="button" id="clearFileBtn" class="btn btn-ghost">清除</button>
+        </div>
+        <div id="selectedFileInfo" class="selected-file">尚未选择文件</div>
+      </section>
+
+      <section class="card">
+        <h2>2. FBI 远程安装设置</h2>
+        <div class="form-grid">
+          <label>3DS IP
+            <input type="text" id="fbiDsIp" placeholder="192.168.1.100" autocomplete="off">
+          </label>
+          <label>3DS 控制端口
+            <input type="number" id="fbiDsPort" value="5000" min="1" max="65535">
+          </label>
+          <label>本机局域网 IP
+            <input type="text" id="fbiHostIp" placeholder="自动检测" autocomplete="off">
+          </label>
+          <label>本机 HTTP 端口
+            <input type="number" id="fbiHttpPort" value="8080" min="1" max="65535">
+          </label>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="fbiKeepServing">
+          文件发完后保持 HTTP 服务（用于给多台 3DS 连续安装，手动点停止才释放端口）
+        </label>
+        <p class="hint">请先在 3DS 上打开 FBI → Remote Install，并确保 3DS 与电脑在同一局域网。</p>
+        <div class="action-bar">
+          <button type="button" id="startFbiBtn" class="btn btn-primary">开始 FBI 远程安装</button>
+        </div>
+      </section>
+    </div>
+
+    <div class="action-bar stop-bar">
+      <button type="button" id="stopBtn" class="btn btn-danger" disabled>停止当前传输</button>
+    </div>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>传输进度</h2>
+        <span id="progressMessage" class="muted">等待任务</span>
+      </div>
+      <div id="currentFileLine" class="current-file"></div>
+      <div class="progress-track large"><div id="taskProgressBar" class="progress-fill"></div></div>
+      <div class="progress-stats">
+        <span id="progressPercent">0%</span>
+        <span id="progressBytes">0 B / 0 B</span>
+        <span id="progressSpeed">0 B/s</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>运行日志</h2>
+        <button type="button" id="clearLogsBtn" class="btn btn-sm btn-ghost">清空日志</button>
+      </div>
+      <div id="logBox" class="log-box"><div class="log-line muted">日志将在这里显示…</div></div>
+    </section>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
