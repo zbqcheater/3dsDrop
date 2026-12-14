@@ -168,7 +168,7 @@ class FTPBatchTransfer:
         except TransferCancelled:
             self._log("传输已取消（未传完的文件可能保留 .part 或不完整副本）")
             raise
-        except ftplib.all_errors as exc:
+        except (OSError, EOFError, ftplib.Error) as exc:
             if self.cancel_event.is_set():
                 raise TransferCancelled("用户取消传输") from exc
             raise RuntimeError(f"FTP 传输失败：{exc}") from exc
@@ -244,7 +244,9 @@ class FTPBatchTransfer:
             raise TransferCancelled("用户取消下载")
         ftp.voidresp()
         if task["size"] and received != task["size"]:
-            raise RuntimeError(f"下载大小不一致：期望 {task['size']}，实际 {received}")
+            if received == 0:
+                raise RuntimeError(f"下载失败：未收到数据（目录缓存大小为 {task['size']} 字节）")
+            self._log(f"提示：实际接收 {received} 字节，与目录缓存大小 {task['size']} 不一致，已保存接收完成的文件")
         os.replace(part_path, task["local_path"])
 
 

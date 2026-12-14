@@ -106,6 +106,47 @@ class DesktopTests(unittest.TestCase):
             with self.assertRaises(tk.TclError):
                 root.winfo_exists()
 
+    def test_shared_ip_connect_retry_and_download_button(self) -> None:
+        with mock.patch("tkinter.messagebox.showerror"), \
+             mock.patch("tkinter.messagebox.showinfo"), \
+             mock.patch("tkinter.filedialog.askdirectory", return_value=str(self.work_dir)):
+            root = tk.Tk()
+            app = DesktopApp(root)
+            try:
+                root.update()
+                # 1. Shared 3DS IP across FTP and FBI tabs.
+                app.ds_ip.set("192.168.1.77")
+                self.assertEqual(app._ftp_params()["ftp_host"], "192.168.1.77")
+
+                # 2. Connect failure re-enables the Connect button.
+                app.connect_btn.configure(state=tk.DISABLED)
+                app._on_connect_error(RuntimeError("模拟连接失败"))
+                self.assertEqual(str(app.connect_btn.cget("state")), "normal")
+
+                # 3. Download button enabled even in drives view; asks for target folder.
+                app.remote_connected = True
+                app.local_is_drives = True
+                app.local_dir = "::drives::"
+                app._render_remote({
+                    "path": "/",
+                    "parent": "/",
+                    "entries": [{"name": "a.cia", "is_dir": False, "size": 4, "mtime": None, "perm": ""}],
+                })
+                iid = next(iter(app.remote_items))
+                app.remote_tree.selection_set(iid)
+                app._update_action_states()
+                self.assertEqual(str(app.download_btn.cget("state")), "normal")
+
+                with mock.patch.object(app.manager, "start") as start_mock:
+                    app._download_selected()
+                    root.update()
+                    self.assertTrue(start_mock.called)
+                    args = start_mock.call_args[0]
+                    self.assertEqual(args[0], "ftp_batch")
+                    self.assertEqual(args[1]["tasks"][0]["local_dir"], str(self.work_dir))
+            finally:
+                app.on_close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

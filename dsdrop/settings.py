@@ -13,6 +13,7 @@ ALLOWED_KEYS = {
     "mode",
     "file_path",
     "local_path",
+    "ds_ip",
     "ftp_host",
     "ftp_port",
     "ftp_username",

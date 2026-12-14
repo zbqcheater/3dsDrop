@@ -5,7 +5,7 @@ with open("README-EN.md", encoding="utf-8") as rm:
 
 setuptools.setup(
     name="3dsdrop",
-    version="2.3.0",
+    version="2.3.1",
     author="GarliCat",
     author_email="phoenixkaze@live.com",
     description="3dsDrop: 3DS FTP file manager and FBI remote install local web console",

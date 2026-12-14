@@ -7,6 +7,7 @@ import queue
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable
 
 import tkinter as tk
@@ -95,11 +96,20 @@ class DesktopApp:
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.root.after(50, self._drain_ui_queue)
         self.root.after(100, self._poll_status)
-        self.root.after(150, lambda: self._load_local(self.local_dir or ""))
+        self.root.after(150, lambda: self._load_local(self._default_local_dir()))
+
+    def _default_local_dir(self) -> str:
+        if self.local_dir and self.local_dir != "::drives::" and os.path.isdir(self.local_dir):
+            return self.local_dir
+        for candidate in (Path.home() / "Downloads", Path.home() / "Desktop", Path.home()):
+            if candidate.is_dir():
+                return str(candidate)
+        return ""
 
     # ---------- UI construction ----------
 
     def _build_ui(self) -> None:
+        self.ds_ip = tk.StringVar()
         self.root.title("3dsDrop · 3DS 文件管理器")
         self.root.geometry("1180x800")
         self.root.minsize(960, 640)
@@ -134,14 +144,13 @@ class DesktopApp:
         conn = ttk.Frame(self.ftp_tab)
         conn.pack(fill=tk.X, pady=(0, 8))
 
-        self.ftp_host = tk.StringVar()
         self.ftp_port = tk.StringVar(value="21")
         self.ftp_user = tk.StringVar(value="anonymous")
         self.ftp_pass = tk.StringVar()
 
         ttk.Label(conn, text="3DS IP:").pack(side=tk.LEFT)
-        ttk.Entry(conn, textvariable=self.ftp_host, width=16).pack(side=tk.LEFT, padx=(4, 10))
-        ttk.Label(conn, text="端口:").pack(side=tk.LEFT)
+        ttk.Entry(conn, textvariable=self.ds_ip, width=16).pack(side=tk.LEFT, padx=(4, 10))
+        ttk.Label(conn, text="FTP 端口:").pack(side=tk.LEFT)
         ttk.Entry(conn, textvariable=self.ftp_port, width=6).pack(side=tk.LEFT, padx=(4, 10))
         ttk.Label(conn, text="用户:").pack(side=tk.LEFT)
         ttk.Entry(conn, textvariable=self.ftp_user, width=12).pack(side=tk.LEFT, padx=(4, 10))
@@ -251,7 +260,6 @@ class DesktopApp:
         settings_box = ttk.LabelFrame(self.fbi_tab, text=" 2. FBI Remote Install 设置 ", padding=12)
         settings_box.pack(fill=tk.X)
 
-        self.fbi_ds_ip = tk.StringVar()
         self.fbi_ds_port = tk.StringVar(value="5000")
         self.fbi_host_ip = tk.StringVar(value=get_lan_ip())
         self.fbi_http_port = tk.StringVar(value="8080")
@@ -260,7 +268,7 @@ class DesktopApp:
         grid = ttk.Frame(settings_box)
         grid.pack(fill=tk.X)
         fields = [
-            ("3DS IP:", self.fbi_ds_ip, 20),
+            ("3DS IP（与 FTP 共用）:", self.ds_ip, 20),
             ("3DS 控制端口:", self.fbi_ds_port, 10),
             ("本机局域网 IP:", self.fbi_host_ip, 20),
             ("本机 HTTP 端口:", self.fbi_http_port, 10),
@@ -369,16 +377,18 @@ class DesktopApp:
                 self._on_drop_fbi(paths)
         self.root.after(50, self._drain_ui_queue)
 
-    def _async(self, fn: Callable[[], Any], on_ok: Callable[[Any], None], busy_msg: str | None = None) -> None:
-        if busy_msg:
-            self.ftp_status_var.set(busy_msg)
-
+    def _async(
+        self,
+        fn: Callable[[], Any],
+        on_ok: Callable[[Any], None],
+        on_error: Callable[[Exception], None] | None = None,
+    ) -> None:
         def worker() -> None:
             try:
                 result = fn()
             except Exception as exc:
                 # Never touch Tk from a worker thread; hand off via queue.
-                self._ui_queue.put((self._show_error, exc))
+                self._ui_queue.put((on_error or self._show_error, exc))
             else:
                 self._ui_queue.put((on_ok, result))
 
@@ -392,11 +402,12 @@ class DesktopApp:
 
     def _load_settings(self, initial_file: str | None) -> None:
         data = self.settings.get_all()
+        shared_ip = data.get("ds_ip") or data.get("ftp_host") or data.get("fbi_ds_ip")
+        if shared_ip:
+            self.ds_ip.set(str(shared_ip))
         mapping = {
-            "ftp_host": self.ftp_host,
             "ftp_port": self.ftp_port,
             "ftp_username": self.ftp_user,
-            "fbi_ds_ip": self.fbi_ds_ip,
             "fbi_ds_port": self.fbi_ds_port,
             "fbi_host_ip": self.fbi_host_ip,
             "fbi_http_port": self.fbi_http_port,
@@ -421,10 +432,11 @@ class DesktopApp:
             "mode": "fbi" if self.notebook.index(self.notebook.select()) == 1 else "ftp",
             "file_path": self.fbi_file_var.get().strip(),
             "local_path": self.local_dir if not self.local_is_drives else "",
-            "ftp_host": self.ftp_host.get().strip(),
+            "ds_ip": self.ds_ip.get().strip(),
+            "ftp_host": self.ds_ip.get().strip(),
             "ftp_port": self.ftp_port.get().strip(),
             "ftp_username": self.ftp_user.get().strip(),
-            "fbi_ds_ip": self.fbi_ds_ip.get().strip(),
+            "fbi_ds_ip": self.ds_ip.get().strip(),
             "fbi_ds_port": self.fbi_ds_port.get().strip(),
             "fbi_host_ip": self.fbi_host_ip.get().strip(),
             "fbi_http_port": self.fbi_http_port.get().strip(),
@@ -481,23 +493,29 @@ class DesktopApp:
 
     def _ftp_params(self) -> dict[str, Any]:
         return {
-            "ftp_host": self.ftp_host.get().strip(),
+            "ftp_host": self.ds_ip.get().strip(),
             "ftp_port": self.ftp_port.get().strip() or "21",
             "ftp_username": self.ftp_user.get().strip() or "anonymous",
             "ftp_password": self.ftp_pass.get(),
         }
 
     def _connect_ftp(self) -> None:
-        host = self.ftp_host.get().strip()
+        host = self.ds_ip.get().strip()
         if not host:
             messagebox.showwarning("3dsDrop", "请填写 3DS IP", parent=self.root)
             return
         self.connect_btn.configure(state=tk.DISABLED)
+        self.ftp_status_var.set(f"正在连接 {host}:{self.ftp_port.get().strip() or '21'} …")
         params = self._ftp_params()
         self._async(
             lambda: self.browser.connect(params["ftp_host"], params["ftp_port"], params["ftp_username"], params["ftp_password"]),
             lambda res: self._on_connected(res, params["ftp_host"]),
+            on_error=self._on_connect_error,
         )
+
+    def _on_connect_error(self, exc: Exception) -> None:
+        self.connect_btn.configure(state=tk.NORMAL)
+        self._show_error(exc)
 
     def _on_connected(self, res: dict[str, Any], host: str) -> None:
         self.connect_btn.configure(state=tk.NORMAL)
@@ -659,7 +677,7 @@ class DesktopApp:
 
         self.upload_btn.configure(state=tk.NORMAL if (self.remote_connected and local_files and not busy) else tk.DISABLED)
         self.download_btn.configure(
-            state=tk.NORMAL if (self.remote_connected and remote_files and not self.local_is_drives and not busy) else tk.DISABLED
+            state=tk.NORMAL if (self.remote_connected and remote_files and not busy) else tk.DISABLED
         )
         self.start_fbi_btn.configure(state=tk.DISABLED if busy else tk.NORMAL)
         self.stop_btn.configure(state=tk.NORMAL if busy else tk.DISABLED)
@@ -681,19 +699,23 @@ class DesktopApp:
         selected = [self.remote_items[i] for i in self.remote_tree.selection() if i in self.remote_items and not self.remote_items[i]["is_dir"]]
         if not selected or not self.remote_connected:
             return
-        if not self.local_dir or self.local_is_drives or not os.path.isdir(self.local_dir):
-            messagebox.showinfo("3dsDrop", "请先在左侧进入要保存到的本机文件夹", parent=self.root)
-            return
-        local_names = {e["name"] for e in self.local_items.values()}
-        conflicts = [e["name"] for e in selected if e["name"] in local_names]
+        target_dir = self.local_dir
+        if not target_dir or self.local_is_drives or not os.path.isdir(target_dir):
+            chosen = filedialog.askdirectory(parent=self.root, title="选择下载保存到本机的文件夹")
+            if not chosen:
+                return
+            target_dir = chosen
+            self._load_local(target_dir)
+        local_names = {e["name"] for e in self.local_items.values()} if os.path.normcase(target_dir) == os.path.normcase(self.local_dir) else set()
+        conflicts = [e["name"] for e in selected if e["name"] in local_names or os.path.exists(os.path.join(target_dir, e["name"]))]
         overwrite = False
         if conflicts:
             preview = "、".join(conflicts[:5]) + (f" 等 {len(conflicts)} 个" if len(conflicts) > 5 else "")
-            if not messagebox.askyesno("覆盖确认", f"本机当前目录已存在：{preview}\n确定覆盖吗？", parent=self.root):
+            if not messagebox.askyesno("覆盖确认", f"本机目录已存在：{preview}\n确定覆盖吗？", parent=self.root):
                 return
             overwrite = True
         tasks = [
-            {"direction": "download", "remote_path": e["path"], "local_dir": self.local_dir, "size": e.get("size") or 0}
+            {"direction": "download", "remote_path": e["path"], "local_dir": target_dir, "size": e.get("size") or 0}
             for e in selected
         ]
         self._start_batch(tasks, overwrite=overwrite)
@@ -741,9 +763,12 @@ class DesktopApp:
         if not path:
             messagebox.showwarning("3dsDrop", "请先选择文件", parent=self.root)
             return
+        if not self.ds_ip.get().strip():
+            messagebox.showwarning("3dsDrop", "请填写 3DS IP", parent=self.root)
+            return
         params = {
             "file_path": path,
-            "fbi_ds_ip": self.fbi_ds_ip.get().strip(),
+            "fbi_ds_ip": self.ds_ip.get().strip(),
             "fbi_ds_port": self.fbi_ds_port.get().strip() or "5000",
             "fbi_host_ip": self.fbi_host_ip.get().strip(),
             "fbi_http_port": self.fbi_http_port.get().strip() or "8080",

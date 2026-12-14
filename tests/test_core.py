@@ -551,6 +551,30 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(drives["is_drives"])
         self.assertGreaterEqual(len(drives["entries"]), 1)
 
+    def test_ftp_download_tolerates_stale_listing_size(self) -> None:
+        server = MockFTPServer()
+        server.files["/remote.cia"] = b"from-3ds"
+        download_dir = self.work_dir / "dl"
+        download_dir.mkdir()
+        logs: list[str] = []
+        batch = FTPBatchTransfer(
+            host="127.0.0.1",
+            port=server.port,
+            tasks=[{
+                "direction": "download",
+                "remote_path": "/remote.cia",
+                "local_dir": str(download_dir),
+                "size": 9999,  # stale size from directory listing
+            }],
+            log_cb=logs.append,
+        )
+        try:
+            batch.run()
+            self.assertEqual((download_dir / "remote.cia").read_bytes(), b"from-3ds")
+            self.assertTrue(any("不一致" in line for line in logs))
+        finally:
+            server.close()
+
     def test_ftp_browser_mlsd_and_list_fallback(self) -> None:
         for use_mlsd in (True, False):
             with self.subTest(use_mlsd=use_mlsd):
