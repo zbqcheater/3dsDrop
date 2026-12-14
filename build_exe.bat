@@ -29,6 +29,9 @@ echo 正在打包…
     app.py
 if %errorlevel% neq 0 goto :fail
 
+rem 若构建环境处于低完整性（如某些沙箱），重置产物完整性标签，避免双击运行时被系统强制降为低权限而无法写入用户目录
+icacls "%~dp0dist\3dsDrop" /setintegritylevel Medium /T /C >nul 2>nul
+
 echo.
 echo 打包完成：dist\3dsDrop\3dsDrop.exe
 echo 复制到其他电脑时，请整个复制 dist\3dsDrop 文件夹。
