@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from .. import __version__ as APP_VERSION
 from ..core.ftp_browser import FTPBrowser
 from ..core.ftp_transfer import test_ftp_connection
 from ..core.fs_utils import list_local_dir
@@ -22,8 +23,6 @@ from ..core.manager import TaskManager
 from ..core.netutils import get_lan_ip
 from ..native_picker import RESULT_MARKER
 from ..settings import SettingsStore
-
-APP_VERSION = "2.2.1"
 if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
     STATIC_DIR = Path(sys._MEIPASS) / "dsdrop" / "web" / "static"  # type: ignore[attr-defined]
 else:
@@ -286,25 +285,34 @@ class WebHandler(BaseHTTPRequestHandler):
 
 def run_native_picker(mode: str) -> str:
     """Run the stdlib native picker in a child process and surface errors."""
+    import tempfile
+    import uuid
+
+    out_file = Path(tempfile.gettempdir()) / f"3dsdrop_picker_{uuid.uuid4().hex}.txt"
     if getattr(sys, "frozen", False):
-        cmd = [sys.executable, "--native-dialog", mode]
+        cmd = [sys.executable, "--native-dialog", mode, str(out_file)]
     else:
         picker = Path(__file__).resolve().parents[1] / "native_picker.py"
-        cmd = [sys.executable, str(picker), mode]
+        cmd = [sys.executable, str(picker), mode, str(out_file)]
     try:
-        proc = subprocess.run(cmd, capture_output=True, timeout=180, check=False)
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError("文件选择窗口长时间未操作，已关闭") from exc
-    stdout = proc.stdout.decode("utf-8", errors="replace")
-    stderr = proc.stderr.decode("utf-8", errors="replace").strip()
-    if proc.returncode != 0:
-        detail = stderr or stdout.strip() or f"退出码 {proc.returncode}"
-        raise RuntimeError(f"无法打开文件选择器：{detail}")
-    # Extract only our marker so any stray DLL/Tk output on stdout is ignored.
-    match = re.search(re.escape(RESULT_MARKER) + r"([A-Za-z0-9+/=]+)", stdout)
-    if not match:
-        raise RuntimeError("文件选择器未返回有效结果")
-    return base64.b64decode(match.group(1)).decode("utf-8")
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=180, check=False)
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError("文件选择窗口长时间未操作，已关闭") from exc
+        stdout = proc.stdout.decode("utf-8", errors="replace") if proc.stdout else ""
+        stderr = proc.stderr.decode("utf-8", errors="replace").strip() if proc.stderr else ""
+        if proc.returncode != 0:
+            detail = stderr or stdout.strip() or f"退出码 {proc.returncode}"
+            raise RuntimeError(f"无法打开文件选择器：{detail}")
+        if out_file.is_file():
+            stdout = out_file.read_text(encoding="utf-8", errors="replace")
+        # Extract only our marker so any stray DLL/Tk output is ignored.
+        match = re.search(re.escape(RESULT_MARKER) + r"([A-Za-z0-9+/=]+)", stdout)
+        if not match:
+            raise RuntimeError("文件选择器未返回有效结果")
+        return base64.b64decode(match.group(1)).decode("utf-8")
+    finally:
+        out_file.unlink(missing_ok=True)
 
 
 def create_server(

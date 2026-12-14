@@ -1,0 +1,111 @@
+"""GUI tests for the native desktop window and WM_DROPFILES drag-and-drop."""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import shutil
+import time
+import unittest
+import uuid
+from ctypes import wintypes
+from pathlib import Path
+from unittest import mock
+
+import tkinter as tk
+
+from dsdrop.desktop import DesktopApp
+from dsdrop.win32_dnd import WM_DROPFILES
+
+
+@unittest.skipUnless(os.name == "nt", "Windows native desktop tests")
+class DesktopTests(unittest.TestCase):
+    def setUp(self) -> None:
+        workspace_tmp = Path(__file__).resolve().parent.parent / ".test_tmp"
+        self.work_dir = workspace_tmp / uuid.uuid4().hex
+        self.work_dir.mkdir(parents=True, exist_ok=True)
+        self.file_path = self.work_dir / "drag me.cia"
+        self.file_path.write_bytes(b"drag-payload")
+        self._cfg_patch = mock.patch(
+            "dsdrop.settings._candidate_paths",
+            return_value=[self.work_dir / "config.json"],
+        )
+        self._cfg_patch.start()
+
+    def tearDown(self) -> None:
+        self._cfg_patch.stop()
+        shutil.rmtree(self.work_dir, ignore_errors=True)
+
+    def _post_drop(self, hwnd: int, paths: list[str]) -> None:
+        class DROPFILES(ctypes.Structure):
+            _fields_ = [
+                ("pFiles", wintypes.DWORD),
+                ("pt", wintypes.POINT),
+                ("fNC", wintypes.BOOL),
+                ("fWide", wintypes.BOOL),
+            ]
+
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+        kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+        kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+        user32.PostMessageW.restype = wintypes.BOOL
+        user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+
+        raw = ("\x00".join(paths) + "\x00\x00").encode("utf-16-le")
+        header_size = ctypes.sizeof(DROPFILES)
+        hdrop = kernel32.GlobalAlloc(0x0042, header_size + len(raw))
+        ptr = kernel32.GlobalLock(hdrop)
+        header = DROPFILES()
+        header.pFiles = header_size
+        header.fWide = 1
+        ctypes.memmove(ptr, ctypes.byref(header), header_size)
+        ctypes.memmove(ptr + header_size, raw, len(raw))
+        kernel32.GlobalUnlock(hdrop)
+        self.assertTrue(user32.PostMessageW(hwnd, WM_DROPFILES, hdrop, 0))
+
+    def test_desktop_window_and_native_drop_selects_file(self) -> None:
+        with mock.patch("tkinter.messagebox.showerror") as show_err:
+            root = tk.Tk()
+            app = DesktopApp(root)
+            try:
+                app._load_local(str(self.work_dir))
+                deadline = time.time() + 5
+                while app.local_dir != str(self.work_dir) and time.time() < deadline:
+                    root.update()
+                    time.sleep(0.05)
+                self.assertEqual(app.local_dir, str(self.work_dir))
+                self.assertEqual(len(app._drop_targets), 3)
+
+                self._post_drop(app.local_tree.winfo_id(), [str(self.file_path)])
+                deadline = time.time() + 5
+                while not app.local_tree.selection() and time.time() < deadline:
+                    root.update()
+                    time.sleep(0.05)
+                # Allow the async directory reload after the drop to settle.
+                for _ in range(10):
+                    root.update()
+                    time.sleep(0.05)
+
+                selected = [
+                    app.local_items[i]["path"]
+                    for i in app.local_tree.selection()
+                    if i in app.local_items
+                ]
+                self.assertIn(str(self.file_path), selected)
+                self.assertEqual(show_err.call_count, 0, show_err.call_args)
+
+                # Dropping onto the FBI tab fills the FBI path directly.
+                app._on_drop_fbi([str(self.file_path)])
+                self.assertEqual(app.fbi_file_var.get(), str(self.file_path))
+            finally:
+                app.on_close()
+            with self.assertRaises(tk.TclError):
+                root.winfo_exists()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -2,31 +2,25 @@
 
 [中文说明](./README.md)
 
-A local, dependency-free web console for transferring files to a Nintendo 3DS over your LAN. Runs entirely on your computer — no cloud server required.
+A native Windows desktop file manager for transferring files to a Nintendo 3DS over your LAN. Runs entirely on your computer — no browser or cloud server required.
 
 ## Features
 
-- **Dual-pane FTP Manager (3DS `ftpd`)**: Browse your PC and the 3DS SD card side by side (like FileZilla). Double-click folders, multi-select files, upload/download queues, create/delete remote folders, overwrite confirmation, speed/progress display, and cancellation. Uses `MLSD` with automatic fallback to `LIST`, and reconnects transparently after idle drops.
-- **FBI Remote Install**: GUI/web implementation of FBI's `servefiles` protocol (HTTP server + TCP 5000 URL push) for `.cia`, `.tik`, `.cetk`, and `.3dsx`.
+- **Native Desktop Window**: Opens directly as a Windows app (no browser). Drag files straight into the window to select local paths or upload to the current 3DS folder.
+- **Dual-pane FTP Manager (3DS `ftpd`)**: Browse your PC and the 3DS SD card side by side (like FileZilla). Multi-select files, upload/download queues, create/delete remote folders, overwrite confirmation, speed/progress display, and cancellation. Uses `MLSD` with automatic fallback to `LIST`, and reconnects transparently after idle drops.
+- **FBI Remote Install**: Implementation of FBI's `servefiles` protocol (HTTP server + TCP 5000 URL push) for `.cia`, `.tik`, `.cetk`, and `.3dsx`.
 - **Zero runtime dependencies**: Built entirely on the Python standard library (compatible with Python 3.10–3.15).
-- **Local path only**: Uses native file dialogs, clipboard file paths, or drag-onto-launcher without uploading/copying files into a browser cache.
-- **Persistent settings**: Remembers your last file, local directory, and device settings across restarts and port changes.
+- **Persistent settings**: Remembers your last file, local directory, and device settings across restarts.
 
 ## Quick Start (Windows)
 
 1. Install [Python 3](https://www.python.org/downloads/).
-2. Double-click **`start.bat`** (or run `python app.py`).
-3. Your browser opens `http://127.0.0.1:8765/`.
-
-To share the UI with other devices on the same LAN:
-
-```bash
-python app.py --host 0.0.0.0
-```
+2. Double-click **`start.bat`** (or run `python app.py`) to open the desktop window.
+3. Optional browser mode (e.g. for phone access on the same LAN): `python app.py --web --host 0.0.0.0`.
 
 ### Build a standalone Windows package (optional)
 
-Double-click **`build_exe.bat`**. The portable app is generated in `dist\3dsDrop\` (copy the whole folder to another PC and run `3dsDrop.exe`).
+Double-click **`build_exe.bat`**. The portable desktop app is generated in `dist\3dsDrop\` (copy the whole folder to another PC and run `3dsDrop.exe`).
 
 ## Usage
 

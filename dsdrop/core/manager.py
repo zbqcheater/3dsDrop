@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 import traceback
@@ -156,7 +157,8 @@ class TaskManager:
             final_state = "error"
             final_message = str(exc)
             self._log(f"错误：{final_message}")
-            traceback.print_exc()
+            if sys.stderr is not None:
+                traceback.print_exc()
         else:
             self._log("任务完成")
         finally:

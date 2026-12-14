@@ -22,8 +22,9 @@ if %errorlevel% neq 0 (
 )
 
 echo 正在打包…
-%PY% -m PyInstaller --noconfirm --clean --onedir --name 3dsDrop ^
-    --hidden-import tkinter --hidden-import tkinter.filedialog ^
+%PY% -m PyInstaller --noconfirm --clean --onedir --noconsole --name 3dsDrop ^
+    --hidden-import tkinter --hidden-import tkinter.ttk ^
+    --hidden-import tkinter.filedialog --hidden-import tkinter.simpledialog ^
     --add-data "dsdrop/web/static;dsdrop/web/static" ^
     app.py
 if %errorlevel% neq 0 goto :fail

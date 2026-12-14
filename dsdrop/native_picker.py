@@ -75,6 +75,7 @@ def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
+    out_path = sys.argv[2] if len(sys.argv) > 2 else None
     if mode == "pick":
         path = pick_file_dialog()
     elif mode == "clipboard":
@@ -82,7 +83,13 @@ def main() -> int:
     else:
         raise SystemExit(f"unknown native picker mode: {mode}")
     encoded = base64.b64encode((path or "").encode("utf-8")).decode("ascii")
-    sys.stdout.write(f"\n{RESULT_MARKER}{encoded}\n")
+    payload = f"\n{RESULT_MARKER}{encoded}\n"
+    if out_path:
+        from pathlib import Path
+
+        Path(out_path).write_text(payload, encoding="utf-8")
+    elif sys.stdout is not None:
+        sys.stdout.write(payload)
     return 0
 
 
