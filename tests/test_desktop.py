@@ -117,14 +117,14 @@ class DesktopTests(unittest.TestCase):
                 # 1. Shared 3DS IP across FTP and FBI tabs + per-tab port defaults.
                 app.ds_ip.set("192.168.1.77")
                 self.assertEqual(app._ftp_params()["ftp_host"], "192.168.1.77")
-                self.assertEqual(app.shared_port.get(), "21")
+                self.assertEqual(app.shared_port.get(), "")
                 app.notebook.select(app.fbi_tab)
                 app._on_tab_changed()
-                self.assertEqual(app.shared_port.get(), "5000")
+                self.assertEqual(app.shared_port.get(), "")
                 app.shared_port.set("5001")
                 app.notebook.select(app.ftp_tab)
                 app._on_tab_changed()
-                self.assertEqual(app.shared_port.get(), "21")
+                self.assertEqual(app.shared_port.get(), "")
                 app.notebook.select(app.fbi_tab)
                 app._on_tab_changed()
                 self.assertEqual(app.shared_port.get(), "5001")
@@ -159,6 +159,52 @@ class DesktopTests(unittest.TestCase):
                     self.assertEqual(args[1]["tasks"][0]["local_dir"], str(self.work_dir))
             finally:
                 app.on_close()
+
+    def test_desktop_real_ftp_connect_and_download_with_up_row(self) -> None:
+        from test_core import MockFTPServer
+
+        server = MockFTPServer()
+        payload = "测试内容 hello".encode("utf-8")
+        server.files["/使用说明.txt"] = payload
+        try:
+            with mock.patch("tkinter.messagebox.showerror") as show_err, \
+                 mock.patch("tkinter.messagebox.askyesno", return_value=True):
+                root = tk.Tk()
+                app = DesktopApp(root)
+                try:
+                    app._load_local(str(self.work_dir))
+                    app.ds_ip.set("127.0.0.1")
+                    app.shared_port.set(str(server.port))
+                    app._connect_ftp()
+                    deadline = time.time() + 5
+                    while (not app.remote_connected or not app.remote_items) and time.time() < deadline:
+                        root.update()
+                        time.sleep(0.05)
+                    self.assertTrue(app.remote_connected)
+                    # Ensure the ".." row exists in the local pane (regression for KeyError: 'name').
+                    self.assertTrue(any(e.get("up") for e in app.local_items.values()))
+
+                    iid = next(iter(app.remote_items))
+                    app.remote_tree.selection_set(iid)
+                    app._download_selected()
+                    deadline = time.time() + 5
+                    while app.manager.is_busy() and time.time() < deadline:
+                        root.update()
+                        time.sleep(0.05)
+                    for _ in range(10):
+                        root.update()
+                        time.sleep(0.05)
+
+                    snap = app.manager.snapshot()
+                    self.assertEqual(snap["state"], "success", snap["message"])
+                    out = self.work_dir / "使用说明.txt"
+                    self.assertTrue(out.is_file())
+                    self.assertEqual(out.read_bytes(), payload)
+                    self.assertEqual(show_err.call_count, 0, show_err.call_args)
+                finally:
+                    app.on_close()
+        finally:
+            server.close()
 
 
 if __name__ == "__main__":

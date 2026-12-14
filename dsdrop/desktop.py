@@ -112,9 +112,10 @@ class DesktopApp:
 
     def _build_ui(self) -> None:
         self.ds_ip = tk.StringVar()
-        self.shared_port = tk.StringVar(value="21")
-        self._port_memory = {"ftp": "21", "fbi": "5000"}
+        self.shared_port = tk.StringVar(value="")
+        self._port_memory = {"ftp": "", "fbi": ""}
         self._current_tab = "ftp"
+        self.root.report_callback_exception = self._on_ui_exception
         self.root.title("3dsDrop · 3DS 文件管理器")
         self.root.geometry("1180x800")
         self.root.minsize(900, 660)
@@ -142,7 +143,7 @@ class DesktopApp:
         ttk.Entry(top_conn, textvariable=self.shared_port, width=8).pack(side=tk.LEFT, padx=(4, 8))
         ttk.Label(
             top_conn,
-            text="（FTP/ftpd 默认 21，FBI 默认 5000，切换标签页自动带出，可手动修改）",
+            text="（端口可留空：FTP 默认 21、FBI 默认 5000；手动填写则按所填端口连接）",
             foreground="#666",
         ).pack(side=tk.LEFT)
 
@@ -434,14 +435,23 @@ class DesktopApp:
         messagebox.showerror("3dsDrop", str(exc), parent=self.root)
         self.ftp_status_var.set(str(exc))
 
+    def _on_ui_exception(self, exc_type: type[BaseException], exc: BaseException, tb: object) -> None:
+        if self._closing:
+            return
+        messagebox.showerror(
+            "3dsDrop 界面错误",
+            f"{exc_type.__name__}: {exc}",
+            parent=self.root,
+        )
+
     def _load_settings(self, initial_file: str | None) -> None:
         data = self.settings.get_all()
         shared_ip = data.get("ds_ip") or data.get("ftp_host") or data.get("fbi_ds_ip")
         if shared_ip:
             self.ds_ip.set(str(shared_ip))
-        if data.get("ftp_port") is not None:
+        if data.get("ftp_port"):
             self._port_memory["ftp"] = str(data["ftp_port"])
-        if data.get("fbi_ds_port") is not None:
+        if data.get("fbi_ds_port"):
             self._port_memory["fbi"] = str(data["fbi_ds_port"])
         mapping = {
             "ftp_username": self.ftp_user,
@@ -743,7 +753,11 @@ class DesktopApp:
                 return
             target_dir = chosen
             self._load_local(target_dir)
-        local_names = {e["name"] for e in self.local_items.values()} if os.path.normcase(target_dir) == os.path.normcase(self.local_dir) else set()
+        local_names = (
+            {e["name"] for e in self.local_items.values() if not e["is_dir"]}
+            if os.path.normcase(target_dir) == os.path.normcase(self.local_dir)
+            else set()
+        )
         conflicts = [e["name"] for e in selected if e["name"] in local_names or os.path.exists(os.path.join(target_dir, e["name"]))]
         overwrite = False
         if conflicts:
