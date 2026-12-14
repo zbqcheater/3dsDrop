@@ -251,7 +251,15 @@ class FTPBatchTransfer:
         received = 0
         reset_seen = False
         try:
-            with open(part_path, "wb") as handle:
+            try:
+                handle = open(part_path, "wb")
+            except PermissionError as exc:
+                raise RuntimeError(
+                    f"没有写入权限：{part_path}\n"
+                    "可能原因：程序是从沙箱/浏览器保护模式/压缩包中启动的（低完整性权限），或目录只读。\n"
+                    "解决办法：从 Windows 资源管理器正常双击 3dsDrop.exe，或在左侧切换到其他可写目录（如 D:\\）。"
+                ) from exc
+            with handle:
                 while True:
                     if self.cancel_event.is_set():
                         raise TransferCancelled("用户取消下载")

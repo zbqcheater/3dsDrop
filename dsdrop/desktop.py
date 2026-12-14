@@ -77,6 +77,7 @@ class DesktopApp:
         self._last_finished_at: float | None = None
         self._last_mode: str | None = None
         self._last_download_names: list[str] = []
+        self._writability_warning: str | None = None
         self._drop_targets: list[DropTarget] = []
         self._ui_queue: queue.Queue[tuple[Callable[[Any], None], Any]] = queue.Queue()
         self._drop_queue: queue.Queue[tuple[str, list[str]]] = queue.Queue()
@@ -98,7 +99,32 @@ class DesktopApp:
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
         self.root.after(50, self._drain_ui_queue)
         self.root.after(100, self._poll_status)
-        self.root.after(150, lambda: self._load_local(self._default_local_dir()))
+        self.root.after(150, self._init_local_dir)
+
+    def _init_local_dir(self) -> None:
+        target = self._default_local_dir()
+        self._load_local(target)
+        if target and os.path.isdir(target):
+            self._async(
+                lambda: self._check_dir_writable(target),
+                self._on_writable_checked,
+            )
+
+    @staticmethod
+    def _check_dir_writable(directory: str) -> str | None:
+        probe = os.path.join(directory, f".3dsdrop_write_test_{os.getpid()}.tmp")
+        try:
+            with open(probe, "wb") as handle:
+                handle.write(b"")
+            os.remove(probe)
+            return None
+        except OSError:
+            return directory
+
+    def _on_writable_checked(self, bad_dir: str | None) -> None:
+        if bad_dir and not self._closing:
+            self._writability_warning = "（当前目录不可写：若从沙箱/浏览器启动请改为资源管理器双击运行，或切换其他目录）"
+            self._update_action_states()
 
     def _default_local_dir(self) -> str:
         if self.local_dir and self.local_dir != "::drives::" and os.path.isdir(self.local_dir):
@@ -501,6 +527,8 @@ class DesktopApp:
     def _render_local(self, data: dict[str, Any]) -> None:
         if self._closing:
             return
+        if data["path"] != self.local_dir:
+            self._writability_warning = None
         self.local_dir = data["path"]
         self.local_parent = data["parent"]
         self.local_is_drives = data["is_drives"]
@@ -714,7 +742,8 @@ class DesktopApp:
         total_local = sum(e.get("size") or 0 for e in local_files)
         total_remote = sum(e.get("size") or 0 for e in remote_files)
 
-        self.local_summary_var.set(f"已选 {len(local_files)} 个文件 · {format_bytes(total_local)}（拖文件到此列表可选中）")
+        warning = self._writability_warning or "（拖文件到此列表可选中）"
+        self.local_summary_var.set(f"已选 {len(local_files)} 个文件 · {format_bytes(total_local)} {warning}")
         if self.remote_connected:
             count = len([e for e in self.remote_items.values() if not e.get("up")])
             self.remote_summary_var.set(f"共 {count} 项 · 已选 {len(remote_files)} 个文件 · {format_bytes(total_remote)}")

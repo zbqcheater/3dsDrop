@@ -568,6 +568,30 @@ class CoreTests(unittest.TestCase):
         self.assertTrue(drives["is_drives"])
         self.assertGreaterEqual(len(drives["entries"]), 1)
 
+    def test_ftp_download_permission_error_message(self) -> None:
+        server = MockFTPServer()
+        server.files["/a.cia"] = b"abc"
+        missing_dir = self.work_dir / "not_writable"
+        missing_dir.mkdir()
+        batch = FTPBatchTransfer(
+            host="127.0.0.1",
+            port=server.port,
+            tasks=[{
+                "direction": "download",
+                "remote_path": "/a.cia",
+                "local_dir": str(missing_dir),
+                "size": 3,
+            }],
+        )
+        try:
+            with mock.patch("builtins.open", side_effect=PermissionError(13, "Permission denied")):
+                with self.assertRaises(RuntimeError) as ctx:
+                    batch.run()
+            self.assertIn("没有写入权限", str(ctx.exception))
+            self.assertIn("资源管理器", str(ctx.exception))
+        finally:
+            server.close()
+
     def test_ftp_download_retries_after_abrupt_rst(self) -> None:
         server = MockFTPServer(abrupt_rst_count=1)
         payload = b"retry-payload"
