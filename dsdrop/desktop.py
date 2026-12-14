@@ -74,7 +74,9 @@ class DesktopApp:
         self._closing = False
         self._last_log_count = 0
         self._last_state = "idle"
+        self._last_finished_at: float | None = None
         self._last_mode: str | None = None
+        self._last_download_names: list[str] = []
         self._drop_targets: list[DropTarget] = []
         self._ui_queue: queue.Queue[tuple[Callable[[Any], None], Any]] = queue.Queue()
         self._drop_queue: queue.Queue[tuple[str, list[str]]] = queue.Queue()
@@ -110,9 +112,12 @@ class DesktopApp:
 
     def _build_ui(self) -> None:
         self.ds_ip = tk.StringVar()
+        self.shared_port = tk.StringVar(value="21")
+        self._port_memory = {"ftp": "21", "fbi": "5000"}
+        self._current_tab = "ftp"
         self.root.title("3dsDrop · 3DS 文件管理器")
         self.root.geometry("1180x800")
-        self.root.minsize(960, 640)
+        self.root.minsize(900, 660)
 
         style = ttk.Style(self.root)
         for theme in ("vista", "xpnative", "clam"):
@@ -128,8 +133,26 @@ class DesktopApp:
         outer = ttk.Frame(self.root, padding=10)
         outer.pack(fill=tk.BOTH, expand=True)
 
-        self.notebook = ttk.Notebook(outer)
-        self.notebook.pack(fill=tk.BOTH, expand=True)
+        # Shared 3DS connection bar above the tabs.
+        top_conn = ttk.LabelFrame(outer, text=" 3DS 连接（FTP 与 FBI 共用） ", padding=(10, 6))
+        top_conn.pack(fill=tk.X, pady=(0, 6))
+        ttk.Label(top_conn, text="3DS IP:").pack(side=tk.LEFT)
+        ttk.Entry(top_conn, textvariable=self.ds_ip, width=18).pack(side=tk.LEFT, padx=(4, 12))
+        ttk.Label(top_conn, text="端口:").pack(side=tk.LEFT)
+        ttk.Entry(top_conn, textvariable=self.shared_port, width=8).pack(side=tk.LEFT, padx=(4, 8))
+        ttk.Label(
+            top_conn,
+            text="（FTP/ftpd 默认 21，FBI 默认 5000，切换标签页自动带出，可手动修改）",
+            foreground="#666",
+        ).pack(side=tk.LEFT)
+
+        vpanes = ttk.PanedWindow(outer, orient=tk.VERTICAL)
+        vpanes.pack(fill=tk.BOTH, expand=True)
+
+        self.notebook = ttk.Notebook(vpanes)
+        bottom = ttk.Frame(vpanes)
+        vpanes.add(self.notebook, weight=3)
+        vpanes.add(bottom, weight=1)
 
         self.ftp_tab = ttk.Frame(self.notebook, padding=8)
         self.fbi_tab = ttk.Frame(self.notebook, padding=12)
@@ -138,26 +161,21 @@ class DesktopApp:
 
         self._build_ftp_tab()
         self._build_fbi_tab()
-        self._build_bottom(outer)
+        self._build_bottom(bottom)
 
     def _build_ftp_tab(self) -> None:
         conn = ttk.Frame(self.ftp_tab)
         conn.pack(fill=tk.X, pady=(0, 8))
 
-        self.ftp_port = tk.StringVar(value="21")
         self.ftp_user = tk.StringVar(value="anonymous")
         self.ftp_pass = tk.StringVar()
 
-        ttk.Label(conn, text="3DS IP:").pack(side=tk.LEFT)
-        ttk.Entry(conn, textvariable=self.ds_ip, width=16).pack(side=tk.LEFT, padx=(4, 10))
-        ttk.Label(conn, text="FTP 端口:").pack(side=tk.LEFT)
-        ttk.Entry(conn, textvariable=self.ftp_port, width=6).pack(side=tk.LEFT, padx=(4, 10))
-        ttk.Label(conn, text="用户:").pack(side=tk.LEFT)
+        ttk.Label(conn, text="FTP 用户:").pack(side=tk.LEFT)
         ttk.Entry(conn, textvariable=self.ftp_user, width=12).pack(side=tk.LEFT, padx=(4, 10))
-        ttk.Label(conn, text="密码:").pack(side=tk.LEFT)
+        ttk.Label(conn, text="密码（匿名留空）:").pack(side=tk.LEFT)
         ttk.Entry(conn, textvariable=self.ftp_pass, width=12, show="*").pack(side=tk.LEFT, padx=(4, 10))
 
-        self.connect_btn = ttk.Button(conn, text="连接", style="Accent.TButton", command=self._connect_ftp)
+        self.connect_btn = ttk.Button(conn, text="连接 FTP", style="Accent.TButton", command=self._connect_ftp)
         self.connect_btn.pack(side=tk.LEFT, padx=(0, 6))
         self.disconnect_btn = ttk.Button(conn, text="断开", command=self._disconnect_ftp, state=tk.DISABLED)
         self.disconnect_btn.pack(side=tk.LEFT)
@@ -260,7 +278,6 @@ class DesktopApp:
         settings_box = ttk.LabelFrame(self.fbi_tab, text=" 2. FBI Remote Install 设置 ", padding=12)
         settings_box.pack(fill=tk.X)
 
-        self.fbi_ds_port = tk.StringVar(value="5000")
         self.fbi_host_ip = tk.StringVar(value=get_lan_ip())
         self.fbi_http_port = tk.StringVar(value="8080")
         self.fbi_keep = tk.BooleanVar(value=False)
@@ -268,8 +285,6 @@ class DesktopApp:
         grid = ttk.Frame(settings_box)
         grid.pack(fill=tk.X)
         fields = [
-            ("3DS IP（与 FTP 共用）:", self.ds_ip, 20),
-            ("3DS 控制端口:", self.fbi_ds_port, 10),
             ("本机局域网 IP:", self.fbi_host_ip, 20),
             ("本机 HTTP 端口:", self.fbi_http_port, 10),
         ]
@@ -298,8 +313,8 @@ class DesktopApp:
             self._drop_targets.append(DropTarget(self.fbi_tab, self._make_drop_sink("fbi")))
 
     def _build_bottom(self, parent: ttk.Frame) -> None:
-        prog = ttk.LabelFrame(parent, text=" 传输进度 ", padding=8)
-        prog.pack(fill=tk.X, pady=(8, 8))
+        prog = ttk.LabelFrame(parent, text=" 传输进度 ", padding=6)
+        prog.pack(fill=tk.X, pady=(0, 6))
 
         top = ttk.Frame(prog)
         top.pack(fill=tk.X)
@@ -316,7 +331,7 @@ class DesktopApp:
         log_box = ttk.LabelFrame(parent, text=" 运行日志 ", padding=6)
         log_box.pack(fill=tk.BOTH, expand=False)
         self.log_text = tk.Text(
-            log_box, height=8, state=tk.DISABLED, wrap=tk.WORD,
+            log_box, height=6, state=tk.DISABLED, wrap=tk.WORD,
             font=("Consolas", 9), background="#10151f", foreground="#d8e0ee",
         )
         scroll = ttk.Scrollbar(log_box, orient=tk.VERTICAL, command=self.log_text.yview)
@@ -332,7 +347,7 @@ class DesktopApp:
     ) -> ttk.Treeview:
         wrap = ttk.Frame(parent)
         wrap.pack(fill=tk.BOTH, expand=True)
-        tree = ttk.Treeview(wrap, columns=columns, show="tree headings", selectmode="extended")
+        tree = ttk.Treeview(wrap, columns=columns, show="tree headings", selectmode="extended", height=8)
         tree.heading("#0", text=headings[0][1])
         tree.column("#0", width=headings[0][2], anchor=tk.W)
         for col, title, width in headings[1:]:
@@ -351,9 +366,28 @@ class DesktopApp:
         self.local_tree.bind("<<TreeviewSelect>>", lambda e: self._update_action_states())
         self.remote_tree.bind("<Double-Button-1>", self._on_remote_double)
         self.remote_tree.bind("<<TreeviewSelect>>", lambda e: self._update_action_states())
+        self.notebook.bind("<<NotebookTabChanged>>", self._on_tab_changed)
+
+    def _on_tab_changed(self, _event: object = None) -> None:
+        if self._closing:
+            return
+        self._port_memory[self._current_tab] = self.shared_port.get().strip()
+        new_tab = "fbi" if self.notebook.index(self.notebook.select()) == 1 else "ftp"
+        self._current_tab = new_tab
+        self.shared_port.set(self._port_memory[new_tab])
 
     def _make_drop_sink(self, target: str) -> _DropSink:
         return _DropSink(target, self._drop_queue)
+
+    def _select_local_names(self, names: list[str]) -> None:
+        if not names:
+            return
+        wanted = {os.path.normcase(n) for n in names}
+        for iid, item in self.local_items.items():
+            if not item["is_dir"] and os.path.normcase(item["name"]) in wanted:
+                self.local_tree.selection_add(iid)
+                self.local_tree.see(iid)
+        self._update_action_states()
 
     def _drain_ui_queue(self) -> None:
         if self._closing:
@@ -405,10 +439,12 @@ class DesktopApp:
         shared_ip = data.get("ds_ip") or data.get("ftp_host") or data.get("fbi_ds_ip")
         if shared_ip:
             self.ds_ip.set(str(shared_ip))
+        if data.get("ftp_port") is not None:
+            self._port_memory["ftp"] = str(data["ftp_port"])
+        if data.get("fbi_ds_port") is not None:
+            self._port_memory["fbi"] = str(data["fbi_ds_port"])
         mapping = {
-            "ftp_port": self.ftp_port,
             "ftp_username": self.ftp_user,
-            "fbi_ds_port": self.fbi_ds_port,
             "fbi_host_ip": self.fbi_host_ip,
             "fbi_http_port": self.fbi_http_port,
         }
@@ -422,22 +458,23 @@ class DesktopApp:
         chosen = initial_file or data.get("file_path")
         if isinstance(chosen, str) and chosen:
             self.fbi_file_var.set(chosen)
-            if initial_file:
-                self.notebook.select(self.fbi_tab)
-        if data.get("mode") == "fbi" and not initial_file:
+        if (initial_file or data.get("mode") == "fbi"):
+            self._current_tab = "fbi"
             self.notebook.select(self.fbi_tab)
+        self.shared_port.set(self._port_memory[self._current_tab])
 
     def _save_settings(self) -> None:
+        self._port_memory[self._current_tab] = self.shared_port.get().strip()
         self.settings.update({
-            "mode": "fbi" if self.notebook.index(self.notebook.select()) == 1 else "ftp",
+            "mode": self._current_tab,
             "file_path": self.fbi_file_var.get().strip(),
             "local_path": self.local_dir if not self.local_is_drives else "",
             "ds_ip": self.ds_ip.get().strip(),
             "ftp_host": self.ds_ip.get().strip(),
-            "ftp_port": self.ftp_port.get().strip(),
+            "ftp_port": self._port_memory["ftp"],
             "ftp_username": self.ftp_user.get().strip(),
             "fbi_ds_ip": self.ds_ip.get().strip(),
-            "fbi_ds_port": self.fbi_ds_port.get().strip(),
+            "fbi_ds_port": self._port_memory["fbi"],
             "fbi_host_ip": self.fbi_host_ip.get().strip(),
             "fbi_http_port": self.fbi_http_port.get().strip(),
             "fbi_keep_serving": self.fbi_keep.get(),
@@ -494,7 +531,7 @@ class DesktopApp:
     def _ftp_params(self) -> dict[str, Any]:
         return {
             "ftp_host": self.ds_ip.get().strip(),
-            "ftp_port": self.ftp_port.get().strip() or "21",
+            "ftp_port": self.shared_port.get().strip() or "21",
             "ftp_username": self.ftp_user.get().strip() or "anonymous",
             "ftp_password": self.ftp_pass.get(),
         }
@@ -505,7 +542,7 @@ class DesktopApp:
             messagebox.showwarning("3dsDrop", "请填写 3DS IP", parent=self.root)
             return
         self.connect_btn.configure(state=tk.DISABLED)
-        self.ftp_status_var.set(f"正在连接 {host}:{self.ftp_port.get().strip() or '21'} …")
+        self.ftp_status_var.set(f"正在连接 {host}:{self.shared_port.get().strip() or '21'} …")
         params = self._ftp_params()
         self._async(
             lambda: self.browser.connect(params["ftp_host"], params["ftp_port"], params["ftp_username"], params["ftp_password"]),
@@ -718,6 +755,7 @@ class DesktopApp:
             {"direction": "download", "remote_path": e["path"], "local_dir": target_dir, "size": e.get("size") or 0}
             for e in selected
         ]
+        self._last_download_names = [e["name"] for e in selected]
         self._start_batch(tasks, overwrite=overwrite)
 
     def _start_batch(self, tasks: list[dict[str, Any]], overwrite: bool) -> None:
@@ -769,7 +807,7 @@ class DesktopApp:
         params = {
             "file_path": path,
             "fbi_ds_ip": self.ds_ip.get().strip(),
-            "fbi_ds_port": self.fbi_ds_port.get().strip() or "5000",
+            "fbi_ds_port": self.shared_port.get().strip() or "5000",
             "fbi_host_ip": self.fbi_host_ip.get().strip(),
             "fbi_http_port": self.fbi_http_port.get().strip() or "8080",
             "fbi_keep_serving": self.fbi_keep.get(),
@@ -799,6 +837,8 @@ class DesktopApp:
         was_busy = self._last_state in ("running", "stopping")
         is_busy = state in ("running", "stopping")
         self._last_state = state
+        if was_busy and state == "error":
+            messagebox.showerror("3dsDrop 传输失败", snap["message"], parent=self.root)
 
         self.progress_var.set(snap["percent"])
         msg = snap["message"]
@@ -824,10 +864,24 @@ class DesktopApp:
             self._last_log_count = len(logs)
 
         self._update_action_states()
-        if was_busy and not is_busy and self._last_mode == "ftp_batch" and self.remote_connected:
-            self._load_remote(self.remote_path)
+        finished_now = (
+            snap["finished_at"] is not None
+            and snap["finished_at"] != self._last_finished_at
+            and state in ("success", "error", "cancelled")
+        )
+        if finished_now:
+            self._last_finished_at = snap["finished_at"]
+        if (was_busy and not is_busy) or finished_now:
+            if self._last_mode == "ftp_batch" and self.remote_connected:
+                self._load_remote(self.remote_path)
             if not self.local_is_drives and self.local_dir:
-                self._load_local(self.local_dir)
+                if finished_now and state == "success" and self._last_mode == "ftp_batch":
+                    self._async(
+                        lambda: list_local_dir(self.local_dir),
+                        lambda data: (self._render_local(data), self._select_local_names(self._last_download_names)),
+                    )
+                else:
+                    self._load_local(self.local_dir)
 
         self.root.after(300, self._poll_status)
 

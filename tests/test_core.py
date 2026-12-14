@@ -66,9 +66,17 @@ class Mock3DSControl:
 class MockFTPServer:
     """Tiny stateful FTP server exercising MLSD/LIST/STOR/RETR/MKD/DELE."""
 
-    def __init__(self, password: str = "", use_mlsd: bool = True) -> None:
+    def __init__(
+        self,
+        password: str = "",
+        use_mlsd: bool = True,
+        rst_on_close: bool = False,
+        abrupt_rst_count: int = 0,
+    ) -> None:
         self.password = password
         self.use_mlsd = use_mlsd
+        self.rst_on_close = rst_on_close
+        self.abrupt_rst_count = abrupt_rst_count
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.sock.bind(("127.0.0.1", 0))
@@ -112,7 +120,16 @@ class MockFTPServer:
         data_conn, _ = listener.accept()
         listener.close()
         with data_conn:
+            if self.abrupt_rst_count > 0:
+                self.abrupt_rst_count -= 1
+                data_conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                conn.sendall(b"426 Connection broken\r\n")
+                return
             data_conn.sendall(payload)
+            if self.rst_on_close:
+                # Mimic 3DS ftpd's closeSocket(): shutdown(SHUT_WR) then SO_LINGER(1, 0).
+                data_conn.shutdown(socket.SHUT_WR)
+                data_conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
         conn.sendall(b"226 Transfer complete\r\n")
 
     def _handle_client(self, conn: socket.socket) -> None:
@@ -550,6 +567,55 @@ class CoreTests(unittest.TestCase):
         drives = list_local_dir("::drives::")
         self.assertTrue(drives["is_drives"])
         self.assertGreaterEqual(len(drives["entries"]), 1)
+
+    def test_ftp_download_retries_after_abrupt_rst(self) -> None:
+        server = MockFTPServer(abrupt_rst_count=1)
+        payload = b"retry-payload"
+        server.files["/a.cia"] = payload
+        download_dir = self.work_dir / "dl_retry"
+        download_dir.mkdir()
+        logs: list[str] = []
+        batch = FTPBatchTransfer(
+            host="127.0.0.1",
+            port=server.port,
+            tasks=[{
+                "direction": "download",
+                "remote_path": "/a.cia",
+                "local_dir": str(download_dir),
+                "size": len(payload),
+            }],
+            log_cb=logs.append,
+        )
+        try:
+            batch.run()
+            self.assertEqual((download_dir / "a.cia").read_bytes(), payload)
+            self.assertTrue(any("重试" in line for line in logs))
+        finally:
+            server.close()
+
+    def test_ftp_download_handles_3ds_rst_on_close(self) -> None:
+        server = MockFTPServer(rst_on_close=True)
+        server.dirs.add("/sdmc")
+        payload = os.urandom(192 * 1024)
+        server.files["/sdmc/使用说明.txt"] = payload
+        download_dir = self.work_dir / "dl_rst"
+        download_dir.mkdir()
+        batch = FTPBatchTransfer(
+            host="127.0.0.1",
+            port=server.port,
+            tasks=[{
+                "direction": "download",
+                "remote_path": "/sdmc/使用说明.txt",
+                "local_dir": str(download_dir),
+                "size": len(payload),
+            }],
+        )
+        try:
+            batch.run()
+            self.assertEqual((download_dir / "使用说明.txt").read_bytes(), payload)
+            self.assertFalse((download_dir / "使用说明.txt.part").exists())
+        finally:
+            server.close()
 
     def test_ftp_download_tolerates_stale_listing_size(self) -> None:
         server = MockFTPServer()

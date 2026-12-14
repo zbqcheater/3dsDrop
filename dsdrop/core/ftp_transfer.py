@@ -160,7 +160,7 @@ class FTPBatchTransfer:
                 if task["direction"] == "upload":
                     self._upload_one(ftp, task, completed)
                 else:
-                    self._download_one(ftp, task, completed)
+                    self._download_with_retry(ftp, task, completed)
                 completed += task["size"]
                 if self.progress_cb:
                     self.progress_cb(completed, self.total_size)
@@ -220,18 +220,48 @@ class FTPBatchTransfer:
             raise TransferCancelled("用户取消上传")
         ftp.voidresp()
 
+    def _download_with_retry(self, ftp: ftplib.FTP, task: dict[str, Any], base_done: int) -> None:
+        last_exc: Exception | None = None
+        for attempt in range(1, 4):
+            if self.cancel_event.is_set():
+                raise TransferCancelled("用户取消下载")
+            try:
+                self._download_one(ftp, task, base_done)
+                return
+            except TransferCancelled:
+                raise
+            except (ConnectionResetError, TimeoutError, EOFError, ftplib.error_temp) as exc:
+                last_exc = exc
+                if attempt < 3:
+                    self._log(f"传输中断（{exc}），正在重试（{attempt + 1}/3）…")
+            except RuntimeError as exc:
+                # Raised when 0 bytes arrived after an RST; worth one retry.
+                if "未收到数据" in str(exc) and attempt < 3:
+                    last_exc = exc
+                    self._log(f"未收到数据，正在重试（{attempt + 1}/3）…")
+                else:
+                    raise
+        raise RuntimeError(f"下载失败（已重试 3 次）：{last_exc}")
+
     def _download_one(self, ftp: ftplib.FTP, task: dict[str, Any], base_done: int) -> None:
         part_path = task["local_path"] + ".part"
         remote_dir = posixpath.dirname(task["remote_path"]) or "/"
         ftp.cwd(remote_dir)
         sock = self._open_data(ftp, f"RETR {posixpath.basename(task['remote_path'])}")
         received = 0
+        reset_seen = False
         try:
             with open(part_path, "wb") as handle:
                 while True:
                     if self.cancel_event.is_set():
                         raise TransferCancelled("用户取消下载")
-                    chunk = sock.recv(64 * 1024)
+                    try:
+                        chunk = sock.recv(16 * 1024)
+                    except ConnectionResetError:
+                        # 3DS ftpd closes sockets with SO_LINGER=0 (TCP RST).
+                        # If all expected bytes already arrived, verify via 226 below.
+                        reset_seen = True
+                        break
                     if not chunk:
                         break
                     handle.write(chunk)
@@ -242,12 +272,18 @@ class FTPBatchTransfer:
             self._close_data(sock)
         if self.cancel_event.is_set():
             raise TransferCancelled("用户取消下载")
-        ftp.voidresp()
+        try:
+            ftp.voidresp()
+        except (ConnectionResetError, EOFError, OSError):
+            if not (reset_seen and received > 0):
+                raise
+            self._log("提示：3DS 关闭控制连接较快，已按数据接收完成处理")
+        if task["size"] and received == 0:
+            raise RuntimeError(f"下载失败：未收到数据（目录缓存大小为 {task['size']} 字节）")
         if task["size"] and received != task["size"]:
-            if received == 0:
-                raise RuntimeError(f"下载失败：未收到数据（目录缓存大小为 {task['size']} 字节）")
             self._log(f"提示：实际接收 {received} 字节，与目录缓存大小 {task['size']} 不一致，已保存接收完成的文件")
         os.replace(part_path, task["local_path"])
+        self._log(f"已保存到本机：{task['local_path']}")
 
 
 class FTPTransfer(FTPBatchTransfer):

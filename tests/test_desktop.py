@@ -114,9 +114,22 @@ class DesktopTests(unittest.TestCase):
             app = DesktopApp(root)
             try:
                 root.update()
-                # 1. Shared 3DS IP across FTP and FBI tabs.
+                # 1. Shared 3DS IP across FTP and FBI tabs + per-tab port defaults.
                 app.ds_ip.set("192.168.1.77")
                 self.assertEqual(app._ftp_params()["ftp_host"], "192.168.1.77")
+                self.assertEqual(app.shared_port.get(), "21")
+                app.notebook.select(app.fbi_tab)
+                app._on_tab_changed()
+                self.assertEqual(app.shared_port.get(), "5000")
+                app.shared_port.set("5001")
+                app.notebook.select(app.ftp_tab)
+                app._on_tab_changed()
+                self.assertEqual(app.shared_port.get(), "21")
+                app.notebook.select(app.fbi_tab)
+                app._on_tab_changed()
+                self.assertEqual(app.shared_port.get(), "5001")
+                app.notebook.select(app.ftp_tab)
+                app._on_tab_changed()
 
                 # 2. Connect failure re-enables the Connect button.
                 app.connect_btn.configure(state=tk.DISABLED)
